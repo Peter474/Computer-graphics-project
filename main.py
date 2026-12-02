@@ -1,4 +1,29 @@
+"""
+Egyptian Scene - MERGE of Bernardo (1) + Peter Raafat (5) + Peter Emad (6)
 
+WHO WROTE WHAT  (look for the big ### banners - each person's code lives ONLY there)
+ PART 1  Bernardo       [REAL]    Sky gradient, sun (rotating rays), moon, stars, clouds + day/night maths (day_light, sunset_tint)
+ PART 2  Mark           [stub]    Pyramids, desert / dunes, Nile + waves
+ PART 3  Peter Ibrahim  [stub]    Camel caravan (hierarchical: body -> legs -> hooves, neck -> head)
+ PART 4  Andrew         [stub]    Boat (sail swings on mast), palm trees, boat controls (J / L)
+ PART 5  Peter Raafat   [REAL]    Player bird (arrows / click-to-fly, flapping wing) + flock birds + mouse / arrow-key input
+ PART 6  Peter Emad     [REAL]    Engine, game loop, projection, HUD, shared helpers
+
+HOW TO ADD A MEMBER'S CODE
+  1. Find his banner (START OF PART n ... END OF PART n).
+  2. Delete what is between START and END (placeholder) and paste his functions there.
+  3. His functions are called from display() / update() / keyboard() in PART 6 - keep the same names.
+  4. Run it. Put any new state he needs inside class State.
+
+CONTROLS
+  SPACE pause | D day | N night | A auto day-night | +/- speed | R reset | ESC quit
+  Arrows: fly the bird | Left click: bird flies to the point | Right click: flock bird
+  J / L: steer boat | C: add a cloud
+
+RUN
+  pip install PyOpenGL PyOpenGL_accelerate
+  python this_file.py
+"""
 import math
 import random
 import sys
@@ -7,48 +32,59 @@ from OpenGL.GL import *
 from OpenGL.GLU import *
 from OpenGL.GLUT import *
 
-W, H = 1000.0, 600.0          # virtual world size: x 0..1000, y 0..600
+W, H = 1000.0, 600.0          # virtual world size (orthographic)
 PI = math.pi
 
 
-# ------------------------------- shared state -------------------------------
+# ------------------------------- state --------------------------------------
 class State:
-    t = 0.0                   # shared animation time (seconds * speed)
-    tod = 0.10                # time of day: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight
+    t = 0.0
+    tod = 0.10                # time of day (0..1), 0.25 = noon
     speed = 1.0
-    light = 1.0               # daylight amount: 0 (night) .. 1 (day)
-    sinA = 1.0                # sin of sun angle (also used for sunrise/sunset tint)
+    light = 1.0               # daylight 0..1
+    sinA = 1.0
     paused = False
-    auto = True               # automatic day/night cycle
-    win_w, win_h = 1000, 600
-    vp_x = vp_y = 0.0         # letterbox viewport offset (pixels)
-    vp_s = 1.0                # pixels per world unit
-    last_ms = 0
-    clouds = [[100, 480, 1.0, 12], [450, 530, 1.3, 8], [780, 455, 0.8, 15]]   # x, y, scale, speed
-    # ---- Part 5 (Peter Raafat): player bird ----
-    key_l = key_r = key_u = key_d = False
-    pb_x, pb_y = 500.0, 400.0
+    auto = True
+    boat_x = 300.0
+    boat_dir = 1.0
+    key_l = key_r = key_u = key_d = False   # arrow keys -> player bird
+    key_bl = key_br = False                 # J / L keys   -> boat
+    pb_x, pb_y = 500.0, 400.0               # player bird (Peter Raafat's part)
     pb_face = 1.0
     pb_wing = 0.0
     pb_dir = 1
     pb_target = None
+    last_ms = 0
+    win_w, win_h = 1000, 600
+    vp_x = vp_y = 0.0
+    vp_s = 1.0
+    clouds = []               # [x, y, scale, speed]
+    birds = []                # [x, y, speed, phase]
+    stars = []
 
 
 S = State()
 
 
-# ------------------------------- helpers ------------------------------------
+##########################################################################
+###  PART 6  -  PETER EMAD  (shared tools)                               ###
+###  Helpers everybody uses: C() = colour that darkens at night, CA() = raw colour with alpha,  ###
+###  circle(), rect(), text(), clampf(), mixf()                          ###
+###  STATUS: RECEIVED (Peter Emad = team leader)                         ###
+##########################################################################
+##############  START OF PART 6 (shared tools)  ##############
+
+
 def clampf(v, a, b):
     return a if v < a else (b if v > b else v)
 
 
 def mixf(a, b, t):
-    """Linear interpolation: t=0 -> a, t=1 -> b."""
     return a + (b - a) * t
 
 
 def C(r, g, b):
-    """Colour that gets darker and bluer at night (everyone uses this for scenery)."""
+    """Color affected by time of day (darker + bluer at night)."""
     s = 0.30 + 0.70 * S.light
     glColor3f(r * s * (0.70 + 0.30 * S.light),
               g * s * (0.78 + 0.22 * S.light), b * s)
@@ -70,8 +106,10 @@ def circle(cx, cy, r, seg=32):
 
 def rect(x, y, w, h):
     glBegin(GL_QUADS)
-    glVertex2f(x, y); glVertex2f(x + w, y)
-    glVertex2f(x + w, y + h); glVertex2f(x, y + h)
+    glVertex2f(x, y)
+    glVertex2f(x + w, y)
+    glVertex2f(x + w, y + h)
+    glVertex2f(x, y + h)
     glEnd()
 
 
@@ -81,14 +119,27 @@ def text(x, y, s):
         glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, ord(ch))
 
 
-# ============================================================================
-#  PART 1 - Bernardo : SKY, SUN, MOON, STARS, CLOUDS   (+ day/night maths)
-#  Uses CA(r, g, b, a) = raw colour with alpha: these objects compute their own
-#  brightness from S.light, so they must NOT be darkened a second time by C().
-# ============================================================================
+##############  END OF PART 6 (shared tools)  ##############
+
+
+##########################################################################
+###  PART 1  -  BERNARDO                                                 ###
+###  Sky gradient, sun (rotating rays), moon, stars, clouds + day/night maths (day_light, sunset_tint)  ###
+###  STATUS: RECEIVED from Bernardo - this is his own code (only small fixes to fit the project).  ###
+###  Everything of this part lives ONLY between START and END.           ###
+##########################################################################
+##############  START OF PART 1  -  BERNARDO  ##############
+
+
 HORIZON_Y = H * 0.30
+
+
 ORBIT_RX = W * 0.58
+
+
 ORBIT_RY = H * 0.62
+
+
 ORBIT_CX = W * 0.5
 
 
@@ -162,6 +213,8 @@ def draw_sky():
 
 
 _rng = random.Random(7)
+
+
 STARS = [(_rng.uniform(0, W), _rng.uniform(H * 0.35, H), _rng.uniform(1.5, 3.5),
           _rng.uniform(0, 6.28)) for _ in range(120)]   # x, y, size, phase
 
@@ -236,14 +289,166 @@ def draw_cloud(x, y, scale=1.0):
     glPopMatrix()
 
 
-# ------------------------------- day / night logic --------------------------
-def update_day_night():
-    """tod (0..1) -> light.  Brightness comes from Bernardo's day_light(tod)."""
-    S.sinA = sun_height(S.tod)
-    S.light = day_light(S.tod)
+def update_clouds(dts):
+    """Clouds drift to the right and wrap around. dts = dt * speed."""
+    for c in S.clouds:
+        c[0] += c[3] * dts
+        if c[0] > W + 120:
+            c[0] = -150
 
 
-# ------------------------------- PART 5: Peter Raafat's bird ----------------
+def bernardo_keys(k):
+    """Keys that belong to the sky part: C = add a cloud."""
+    if k in "cC" and len(S.clouds) < 14:
+        S.clouds.append([-100, random.uniform(420, 560), 0.7 + random.random() * 0.7, 6 + random.random() * 12])
+
+
+##############  END OF PART 1  -  BERNARDO  ##############
+
+
+##########################################################################
+###  PART 2  -  MARK                                                     ###
+###  Pyramids, desert / dunes, Nile + waves                              ###
+###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Mark's code here.  ###
+###  Everything of this part lives ONLY between START and END.           ###
+##########################################################################
+##############  START OF PART 2  -  MARK  ##############
+
+
+def draw_pyramid(cx, base, w, h):
+    glBegin(GL_TRIANGLES)
+    C(0.98, 0.85, 0.55); glVertex2f(cx, base + h)
+    C(0.80, 0.62, 0.35); glVertex2f(cx - w / 2, base); glVertex2f(cx + w / 2, base)
+    glEnd()
+
+
+def draw_ground():
+    C(0.9, 0.75, 0.45); rect(0, 100, W, 120)
+
+
+def draw_nile():
+    C(0.15, 0.5, 0.75); rect(0, 0, W, 100)
+
+
+##############  END OF PART 2  -  MARK  ##############
+
+
+##########################################################################
+###  PART 3  -  PETER IBRAHIM                                            ###
+###  Camel caravan (hierarchical: body -> legs -> hooves, neck -> head)  ###
+###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Peter Ibrahim's code here.  ###
+###  Everything of this part lives ONLY between START and END.           ###
+##########################################################################
+##############  START OF PART 3  -  PETER IBRAHIM  ##############
+
+
+def ellipse(x, y, rx, ry):
+    glBegin(GL_POLYGON)
+    for i in range(30):
+        a = 2 * math.pi * i / 30
+        glVertex2f(x + rx * math.cos(a), y + ry * math.sin(a))
+    glEnd()
+
+
+def draw_leg(x, phase, walk):
+    swing = 22 * math.sin(walk + phase)
+    bend = -25 * max(0.0, math.cos(walk + phase))
+    glPushMatrix()
+    glTranslatef(x, -8, 0)
+    glRotatef(swing, 0, 0, 1)
+    rect(-4, -26, 8, 28)
+    glPushMatrix()
+    glTranslatef(0, -26, 0)
+    glRotatef(bend, 0, 0, 1)
+    rect(-3, -24, 6, 25)
+    glColor3f(0.25, 0.15, 0.08)
+    rect(-4, -28, 10, 5)
+    glPopMatrix()
+    glPopMatrix()
+
+
+def draw_camel(x, y, s, walk, lead=False):
+    glPushMatrix()
+    glTranslatef(x, y + 2 * s * math.sin(2 * walk), 0)
+    glScalef(s, s, 1)
+    for lx, ph in ((-22, math.pi), (28, 3 * math.pi / 2)):
+        glColor3f(0.55, 0.36, 0.18); draw_leg(lx, ph, walk)
+    glColor3f(0.76, 0.54, 0.28)
+    ellipse(0, 0, 40, 18)
+    ellipse(-4, 15, 18, 16)
+    glColor3f(0.70, 0.15, 0.12)
+    rect(-18, 6, 28, 12)
+    glColor3f(0.45, 0.28, 0.14)
+    glBegin(GL_LINES); glVertex2f(-38, 2); glVertex2f(-50, -16); glEnd()
+    for lx, ph in ((-28, 0.0), (22, math.pi / 2)):
+        glColor3f(0.72, 0.50, 0.25); draw_leg(lx, ph, walk)
+    glPushMatrix()
+    glTranslatef(32, 4, 0)
+    glRotatef(4 * math.sin(walk), 0, 0, 1)
+    glColor3f(0.76, 0.54, 0.28)
+    glBegin(GL_QUADS)
+    glVertex2f(-6, -8); glVertex2f(8, -6); glVertex2f(28, 34); glVertex2f(17, 38)
+    glEnd()
+    glPushMatrix()
+    glTranslatef(23, 37, 0)
+    ellipse(7, 0, 14, 8)
+    rect(-2, 5, 4, 9)
+    glColor3f(0.05, 0.05, 0.05)
+    ellipse(8, 2, 2, 2)
+    glPopMatrix()
+    glPopMatrix()
+    glPopMatrix()
+
+
+##############  END OF PART 3  -  PETER IBRAHIM  ##############
+
+
+##########################################################################
+###  PART 4  -  ANDREW                                                   ###
+###  Boat (sail swings on mast), palm trees, boat controls (J / L)       ###
+###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Andrew's code here.  ###
+###  Everything of this part lives ONLY between START and END.           ###
+##########################################################################
+##############  START OF PART 4  -  ANDREW  ##############
+
+
+def draw_palm(x, y, h, phase): pass
+def draw_boat(): pass
+def update_boat(dts): pass
+def andrew_keys(k): pass
+def andrew_keys_up(k): pass
+
+
+##############  END OF PART 4  -  ANDREW  ##############
+
+
+##########################################################################
+###  PART 5  -  PETER RAAFAT                                             ###
+###  Player bird (arrows / click-to-fly, flapping wing) + flock birds + mouse / arrow-key input  ###
+###  STATUS: RECEIVED from Peter Raafat - this is his own code (only small fixes to fit the project).  ###
+###  Everything of this part lives ONLY between START and END.           ###
+##########################################################################
+##############  START OF PART 5  -  PETER RAAFAT  ##############
+
+
+def draw_ambient_bird(b):
+    flap = math.sin(b[3]) * 30
+    glPushMatrix()
+    glTranslatef(b[0], b[1], 0)
+    glColor3f(0.12, 0.12, 0.16)
+    glLineWidth(2)
+    for s in (-1, 1):
+        glPushMatrix()
+        glScalef(s, 1, 1)
+        glRotatef(flap, 0, 0, 1)
+        glBegin(GL_LINES); glVertex2f(0, 0); glVertex2f(12, 0); glEnd()
+        glTranslatef(12, 0, 0)
+        glRotatef(-flap * 0.8, 0, 0, 1)
+        glBegin(GL_LINES); glVertex2f(0, 0); glVertex2f(9, -3); glEnd()
+        glPopMatrix()
+    glPopMatrix()
+
+
 def draw_bird():
     """PART 5 - Peter Raafat: player-controlled bird (arrows / left-click).
     His original drawing code, drawn in the shared 1000x600 world with
@@ -316,83 +521,154 @@ def update_player_bird(dt):
         S.pb_dir *= -1
 
 
-# ------------------------------- HUD ----------------------------------------
+def update_ambient_birds(dts):
+    """Flock birds in the background (team-leader extra). dts = dt * speed."""
+    for i, b in enumerate(S.birds):
+        b[0] += b[2] * dts
+        b[3] += 9 * dts
+        b[1] += math.sin(S.t + i) * 0.3
+        if b[0] > W + 30:
+            b[0] = -30
+
+
+def special(k, x, y):
+    if k == GLUT_KEY_LEFT:
+        S.key_l = True
+    if k == GLUT_KEY_RIGHT:
+        S.key_r = True
+    if k == GLUT_KEY_UP:
+        S.key_u = True
+    if k == GLUT_KEY_DOWN:
+        S.key_d = True
+
+
+def special_up(k, x, y):
+    if k == GLUT_KEY_LEFT:
+        S.key_l = False
+    if k == GLUT_KEY_RIGHT:
+        S.key_r = False
+    if k == GLUT_KEY_UP:
+        S.key_u = False
+    if k == GLUT_KEY_DOWN:
+        S.key_d = False
+
+
+def mouse(btn, state, x, y):
+    if state != GLUT_DOWN:
+        return
+    wx = (x - S.vp_x) / S.vp_s
+    wy = (S.win_h - y - S.vp_y) / S.vp_s
+    if btn == GLUT_LEFT_BUTTON:
+        S.pb_target = (wx, wy)                             # player bird flies there
+    elif btn == GLUT_RIGHT_BUTTON and len(S.birds) < 20:
+        S.birds.append([wx, wy, 40 + random.random() * 30, random.random() * 6])
+
+
+##############  END OF PART 5  -  PETER RAAFAT  ##############
+
+
+##########################################################################
+###  PART 6  -  PETER EMAD  (engine)                                     ###
+###  Window / game loop (timer -> update -> display -> swap buffers), orthographic projection,  ###
+###  HUD text, time keys (Space, D, N, A, +/-, R), drawing order (painter's algorithm).  ###
+###  STATUS: RECEIVED (Peter Emad = team leader)                         ###
+##########################################################################
+##############  START OF PART 6 (engine)  ##############
+
+
 def draw_hud():
     glColor4f(1, 1, 1, 0.9)
-    text(10, H - 18, "Egyptian Scene  |  SPACE pause  D day  N night  A auto-cycle  +/- speed  |  Arrows: bird  Click: go to point")
+    text(10, H - 18, "Egyptian Scene  |  SPACE pause  D day  N night  A auto-cycle  +/- speed  J/L: boat")
+    text(10, H - 34, "Arrows: fly bird   Left click: bird goes there   Right click: flock bird   C: cloud   R: reset")
     extra = ("[PAUSED] " if S.paused else "") + ("" if S.auto else "[manual time]")
-    text(10, H - 34, "Speed x%.2f %s   light=%.2f" % (S.speed, extra, S.light))
+    text(10, H - 50, "Speed x%.2f %s" % (S.speed, extra))
 
 
-# ------------------------------- engine -------------------------------------
 def display():
     glClear(GL_COLOR_BUFFER_BIT)
     glLoadIdentity()
-    # Drawing order = painter's algorithm: far things first, near things last.
-    draw_sky()                               # Part 1 (Bernardo)
-    draw_stars()
-    draw_sun(*sun_position(S.tod))
-    draw_moon(*moon_position(S.tod))
-    for c in S.clouds:
+    # Painter's algorithm: far things first, near things last.
+    draw_sky()                                       # PART 1  Bernardo
+    draw_stars()                                     # PART 1
+    draw_sun(*sun_position(S.tod))                   # PART 1
+    draw_moon(*moon_position(S.tod))                 # PART 1
+    for c in S.clouds:                               # PART 1
         draw_cloud(c[0], c[1], c[2])
-    placeholder_ground_and_pyramid()
-    placeholder_nile()
-    draw_bird()                              # Part 5
-    draw_hud()
-    glutSwapBuffers()                        # double buffering: show finished frame
+    draw_pyramid(300, 222, 200, 150)                 # PART 2  Mark
+    draw_pyramid(560, 222, 280, 210)                 # PART 2
+    draw_pyramid(790, 222, 150, 110)                 # PART 2
+    draw_ground()                                    # PART 2
+    draw_palm(60, 118, 120, 0)                       # PART 4  Andrew
+    draw_palm(930, 120, 140, 2)                      # PART 4
+    draw_palm(880, 105, 95, 4)                       # PART 4
+    for i in range(3):                               # PART 3  Peter Ibrahim: caravan wraps around
+        x = math.fmod(S.t * 35 - i * 130 + 2800, 1400) - 250
+        draw_camel(x, 135 - i * 6, 1.0 - i * 0.04, S.t * 4 - i, i == 0)
+    draw_nile()                                      # PART 2
+    draw_boat()                                      # PART 4
+    for b in S.birds:                                # PART 5  Peter Raafat
+        draw_ambient_bird(b)
+    draw_bird()                                      # PART 5  (player bird)
+    draw_hud()                                       # PART 6  Peter Emad
+    glutSwapBuffers()                                # double buffering: show the finished frame
 
 
 def update(dt):
     if not S.paused:
         S.t += dt * S.speed
         if S.auto:
-            S.tod += dt * S.speed / 60.0     # one full day = 60 seconds
-        update_player_bird(dt * S.speed)     # Part 5
-        for c in S.clouds:                   # clouds drift right and wrap around
-            c[0] += c[3] * dt * S.speed
-            if c[0] > W + 120:
-                c[0] = -150
-    update_day_night()
+            S.tod += dt * S.speed / 60.0             # one full day = 60 seconds
+        dts = dt * S.speed
+        update_clouds(dts)                           # PART 1  Bernardo
+        update_boat(dts)                             # PART 4  Andrew
+        update_player_bird(dts)                      # PART 5  Peter Raafat
+        update_ambient_birds(dts)                    # PART 5
+    S.light = day_light(S.tod)                       # PART 1 maths -> brightness used by C()
 
 
 def timer(_):
     now = glutGet(GLUT_ELAPSED_TIME)
-    dt = min((now - S.last_ms) / 1000.0, 0.1)    # dt = real seconds since last frame
-    S.last_ms = now                               # (makes speed independent of PC speed)
+    dt = min((now - S.last_ms) / 1000.0, 0.1)
+    S.last_ms = now
     update(dt)
     glutPostRedisplay()
-    glutTimerFunc(16, timer, 0)              # ~60 frames per second
+    glutTimerFunc(16, timer, 0)
 
 
 def reshape(w, h):
     S.win_w, S.win_h = w, max(h, 1)
-    S.vp_s = min(w / W, S.win_h / H)         # keep the 1000x600 aspect ratio (no stretching)
+    S.vp_s = min(w / W, S.win_h / H)
     vw, vh = int(W * S.vp_s), int(H * S.vp_s)
     S.vp_x, S.vp_y = (w - vw) / 2.0, (S.win_h - vh) / 2.0
     glViewport(int(S.vp_x), int(S.vp_y), vw, vh)
     glMatrixMode(GL_PROJECTION)
     glLoadIdentity()
-    gluOrtho2D(0, W, 0, H)                   # orthographic projection (2D project)
+    gluOrtho2D(0, W, 0, H)                                 # orthographic projection
     glMatrixMode(GL_MODELVIEW)
 
 
 def reset_scene():
-    S.t, S.tod, S.speed = 0.0, 0.10, 1.0
+    S.t, S.tod, S.speed = 0.0, 0.10, 1.0             # PART 6  Peter Emad: time
     S.paused, S.auto = False, True
-    S.pb_x, S.pb_y, S.pb_face, S.pb_wing, S.pb_dir, S.pb_target = 500.0, 400.0, 1.0, 0.0, 1, None
+    S.clouds = [[100, 480, 1.0, 12], [450, 530, 1.3, 8], [780, 455, 0.8, 15]]   # PART 1  Bernardo
+    S.boat_x, S.boat_dir = 300.0, 1.0                # PART 4  Andrew
+    S.key_bl = S.key_br = False
+    S.pb_x, S.pb_y, S.pb_face, S.pb_wing, S.pb_dir, S.pb_target = 500.0, 400.0, 1.0, 0.0, 1, None   # PART 5  Peter Raafat
     S.key_l = S.key_r = S.key_u = S.key_d = False
+    S.birds = [[100.0 + i * 70, 400.0 + (i % 2) * 25 + i * 8, 45.0, float(i)] for i in range(4)]
 
 
 def keyboard(key, x, y):
     k = key.decode("latin-1") if isinstance(key, bytes) else key
+    # ---- PART 6  Peter Emad: time / engine keys ----
     if k == "\x1b":
         sys.exit(0)
     elif k == " ":
         S.paused = not S.paused
     elif k in "dD":
-        S.auto, S.tod = False, 0.25          # noon
+        S.auto, S.tod = False, 0.25                  # noon
     elif k in "nN":
-        S.auto, S.tod = False, 0.75          # midnight
+        S.auto, S.tod = False, 0.75                  # midnight
     elif k in "aA":
         S.auto = not S.auto
     elif k in "+=":
@@ -401,42 +677,32 @@ def keyboard(key, x, y):
         S.speed = max(S.speed - 0.25, 0.25)
     elif k in "rR":
         reset_scene()
+    # ---- keys that belong to other parts ----
+    bernardo_keys(k)                                 # PART 1: C = cloud
+    andrew_keys(k)                                   # PART 4: J / L = boat
 
 
-def special(k, x, y):
-    if k == GLUT_KEY_LEFT: S.key_l = True
-    if k == GLUT_KEY_RIGHT: S.key_r = True
-    if k == GLUT_KEY_UP: S.key_u = True
-    if k == GLUT_KEY_DOWN: S.key_d = True
-
-
-def special_up(k, x, y):
-    if k == GLUT_KEY_LEFT: S.key_l = False
-    if k == GLUT_KEY_RIGHT: S.key_r = False
-    if k == GLUT_KEY_UP: S.key_u = False
-    if k == GLUT_KEY_DOWN: S.key_d = False
-
-
-def mouse(btn, state, x, y):
-    if btn == GLUT_LEFT_BUTTON and state == GLUT_DOWN:
-        wx = (x - S.vp_x) / S.vp_s                   # pixels -> world coordinates
-        wy = (S.win_h - y - S.vp_y) / S.vp_s
-        S.pb_target = (wx, wy)
+def keyboard_up(key, x, y):
+    k = key.decode("latin-1") if isinstance(key, bytes) else key
+    andrew_keys_up(k)                                # PART 4: J / L released
 
 
 def main():
     glutInit(sys.argv)
-    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB)      # GLUT_DOUBLE = double buffering
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB)
     glutInitWindowSize(1000, 600)
-    glutCreateWindow(b"Parts 1 + 5 + 6")
+    glutCreateWindow(b"Egyptian Scene - OpenGL Course Project")
     glEnable(GL_BLEND)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
     glEnable(GL_LINE_SMOOTH)
+    glEnable(GL_POINT_SMOOTH)
     glShadeModel(GL_SMOOTH)
+    random.seed(7)
     reset_scene()
     glutDisplayFunc(display)
     glutReshapeFunc(reshape)
     glutKeyboardFunc(keyboard)
+    glutKeyboardUpFunc(keyboard_up)
     glutSpecialFunc(special)
     glutSpecialUpFunc(special_up)
     glutMouseFunc(mouse)
@@ -445,21 +711,7 @@ def main():
     glutMainLoop()
 
 
-# ============================================================================
-#  PLACEHOLDERS - only so this file runs alone. DELETE when merging into main.py;
-#  the real functions (draw_pyramid, draw_ground, draw_nile, camels, boat ...)
-#  belong to Mark, Peter Ibrahim and Andrew.
-# ============================================================================
-def placeholder_ground_and_pyramid():
-    C(0.9, 0.75, 0.45); rect(0, 100, W, 120)
-    glBegin(GL_TRIANGLES)
-    C(0.98, 0.85, 0.55); glVertex2f(500, 222 + 160)
-    C(0.80, 0.62, 0.35); glVertex2f(380, 222); glVertex2f(620, 222)
-    glEnd()
-
-
-def placeholder_nile():
-    C(0.15, 0.5, 0.75); rect(0, 0, W, 100)
+##############  END OF PART 6 (engine)  ##############
 
 
 if __name__ == "__main__":
