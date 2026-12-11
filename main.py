@@ -3,9 +3,9 @@ Egyptian Scene - MERGE of Bernardo (1) + Peter Raafat (5) + Peter Emad (6)
 
 WHO WROTE WHAT  (look for the big ### banners - each person's code lives ONLY there)
  PART 1  Bernardo       [REAL]    Sky gradient, sun (rotating rays), moon, stars, clouds + day/night maths (day_light, sunset_tint)
- PART 2  Mark           [stub]    Pyramids, desert / dunes, Nile + waves
- PART 3  Peter Ibrahim  [stub]    Camel caravan (hierarchical: body -> legs -> hooves, neck -> head)
- PART 4  Andrew         [stub]    Boat (sail swings on mast), palm trees, boat controls (J / L)
+ PART 2  Mark           [REAL]    Pyramids, desert / dunes, Nile + waves
+ PART 3  Peter Ibrahim  [REAL]    Camel caravan (hierarchical: body -> legs -> hooves, neck -> head)
+ PART 4  Andrew         [REAL]    Boat (sail swings on mast), palm trees, boat controls (J / L)
  PART 5  Peter Raafat   [REAL]    Player bird (arrows / click-to-fly, flapping wing) + flock birds + mouse / arrow-key input
  PART 6  Peter Emad     [REAL]    Engine, game loop, projection, HUD, shared helpers
 
@@ -309,25 +309,109 @@ def bernardo_keys(k):
 ##########################################################################
 ###  PART 2  -  MARK                                                     ###
 ###  Pyramids, desert / dunes, Nile + waves                              ###
-###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Mark's code here.  ###
+###  STATUS: RECEIVED from Mark - this is his own code, pasted exactly as he sent it (no changes).  ###
 ###  Everything of this part lives ONLY between START and END.           ###
 ##########################################################################
 ##############  START OF PART 2  -  MARK  ##############
 
 
+SAND_TOP = 236.0
+NILE_Y = 66.0
+
+
 def draw_pyramid(cx, base, w, h):
+    """Two faces (one lit, one shaded), stone courses and a golden capstone.
+    The lit face follows the sun: left in the morning, right in the evening."""
+    left, right, top = cx - w / 2.0, cx + w / 2.0, base + h
+    edge = cx + w * 0.12                       # front edge between the two faces
+
+    k = 0.5 + 0.5 * math.cos(S.tod * 2 * PI)   # 1 = light from left, 0 = from right
+    lf = mixf(0.68, 1.00, k)                   # brightness of left face
+    rf = mixf(1.00, 0.68, k)                   # brightness of right face
+
     glBegin(GL_TRIANGLES)
-    C(0.98, 0.85, 0.55); glVertex2f(cx, base + h)
-    C(0.80, 0.62, 0.35); glVertex2f(cx - w / 2, base); glVertex2f(cx + w / 2, base)
+    C(0.93 * lf, 0.76 * lf, 0.46 * lf)
+    glVertex2f(left, base); glVertex2f(edge, base); glVertex2f(cx, top)
+    C(0.93 * rf, 0.76 * rf, 0.46 * rf)
+    glVertex2f(edge, base); glVertex2f(right, base); glVertex2f(cx, top)
+    glEnd()
+
+    glLineWidth(1)                             # stone courses
+    C(0.55, 0.42, 0.24)
+    glBegin(GL_LINES)
+    y = base + 14
+    while y < top - 10:
+        t = (y - base) / h                     # 0 at the base, 1 at the tip
+        xl, xe, xr = mixf(left, cx, t), mixf(edge, cx, t), mixf(right, cx, t)
+        glVertex2f(xl, y); glVertex2f(xe, y)
+        glVertex2f(xe, y); glVertex2f(xr, y)
+        y += 12
+    glVertex2f(edge, base); glVertex2f(cx, top)
+    glEnd()
+
+    t = 0.88                                   # capstone = top 12% of the pyramid
+    y = base + h * t
+    glBegin(GL_TRIANGLES)
+    C(1.00 * lf, 0.86 * lf, 0.35 * lf)
+    glVertex2f(mixf(left, cx, t), y); glVertex2f(mixf(edge, cx, t), y); glVertex2f(cx, top)
+    C(1.00 * rf, 0.86 * rf, 0.35 * rf)
+    glVertex2f(mixf(edge, cx, t), y); glVertex2f(mixf(right, cx, t), y); glVertex2f(cx, top)
+    glEnd()
+
+
+def draw_dune(base_y, amp, freq, phase, crest, foot):
+    """One wavy band of sand: crest colour on top, foot colour at the bottom."""
+    glBegin(GL_QUAD_STRIP)
+    for i in range(101):
+        x = W * i / 100.0
+        y = base_y + amp * math.sin(x * freq + phase)
+        C(*foot); glVertex2f(x, 0)
+        C(*crest); glVertex2f(x, y)
     glEnd()
 
 
 def draw_ground():
-    C(0.9, 0.75, 0.45); rect(0, 100, W, 120)
+    # far -> near, so the nearer dunes cover the farther ones
+    draw_dune(SAND_TOP, 9, 0.012, 0.8, (0.95, 0.80, 0.50), (0.86, 0.68, 0.40))
+    draw_dune(188, 14, 0.009, 3.6, (0.93, 0.76, 0.45), (0.82, 0.63, 0.35))
+    draw_dune(140, 10, 0.015, 1.9, (0.90, 0.72, 0.41), (0.78, 0.58, 0.31))
+
+
+def water_y(x, base, amp, freq, speed):
+    """Height of a travelling sine wave at position x."""
+    return base + amp * math.sin(x * freq - S.t * speed)
 
 
 def draw_nile():
-    C(0.15, 0.5, 0.75); rect(0, 0, W, 100)
+    # green river bank
+    glBegin(GL_QUAD_STRIP)
+    for i in range(101):
+        x = W * i / 100.0
+        C(0.30, 0.52, 0.18)
+        glVertex2f(x, NILE_Y - 6)
+        glVertex2f(x, NILE_Y + 5 + 2 * math.sin(x * 0.07))
+    glEnd()
+
+    # water body: light at the surface, deep blue at the bottom
+    glBegin(GL_QUAD_STRIP)
+    for i in range(201):
+        x = W * i / 200.0
+        C(0.04, 0.22, 0.45); glVertex2f(x, 0)
+        C(0.20, 0.58, 0.80); glVertex2f(x, water_y(x, NILE_Y, 2.5, 0.05, 2.0))
+    glEnd()
+
+    # moving wave lines
+    glLineWidth(2)
+    for row, (base, speed) in enumerate(((52, 1.6), (34, 2.2), (15, 2.9))):
+        C(0.55, 0.80, 0.95)
+        for start in range(-1, 9):
+            x0 = start * 130 + row * 45 + math.fmod(S.t * 12 * speed, 130)
+            glBegin(GL_LINE_STRIP)
+            for j in range(13):
+                x = x0 + j * 5
+                glVertex2f(x, water_y(x, base, 3, 0.10, speed))
+            glEnd()
+    glLineWidth(1)
 
 
 ##############  END OF PART 2  -  MARK  ##############
@@ -336,7 +420,7 @@ def draw_nile():
 ##########################################################################
 ###  PART 3  -  PETER IBRAHIM                                            ###
 ###  Camel caravan (hierarchical: body -> legs -> hooves, neck -> head)  ###
-###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Peter Ibrahim's code here.  ###
+###  STATUS: RECEIVED from Peter Ibrahim - this is his own code, pasted exactly as he sent it (no changes).  ###
 ###  Everything of this part lives ONLY between START and END.           ###
 ##########################################################################
 ##############  START OF PART 3  -  PETER IBRAHIM  ##############
@@ -406,17 +490,154 @@ def draw_camel(x, y, s, walk, lead=False):
 ##########################################################################
 ###  PART 4  -  ANDREW                                                   ###
 ###  Boat (sail swings on mast), palm trees, boat controls (J / L)       ###
-###  STATUS: PLACEHOLDER (not his real code) - delete it and paste Andrew's code here.  ###
+###  STATUS: RECEIVED from Andrew - his boat + palm code is pasted exactly as he sent it (see ADAPTER below for sizing).  ###
 ###  Everything of this part lives ONLY between START and END.           ###
 ##########################################################################
 ##############  START OF PART 4  -  ANDREW  ##############
 
 
-def draw_palm(x, y, h, phase): pass
-def draw_boat(): pass
-def update_boat(dts): pass
-def andrew_keys(k): pass
-def andrew_keys_up(k): pass
+# Andrew's part: Boat + Palm trees (Python / PyOpenGL, immediate mode)
+# Function names match the C++ and C# versions.
+# t = global time in seconds.
+# (his two import lines are not repeated here - they are already at the top of this file)
+
+
+def leaf(length):
+    """One palm frond, points along +x."""
+    glColor3f(0.1, 0.5, 0.15)
+    glBegin(GL_POLYGON)
+    glVertex2f(0, 0)
+    glVertex2f(length * 0.5, 0.025)
+    glVertex2f(length, 0)
+    glVertex2f(length * 0.5, -0.012)
+    glEnd()
+
+
+def draw_palm(x, y, t):
+    glPushMatrix()
+    glTranslatef(x, y, 0)
+
+    # Trunk
+    glColor3f(0.45, 0.3, 0.12)
+    glBegin(GL_QUADS)
+    glVertex2f(-0.01, 0);   glVertex2f(0.01, 0)
+    glVertex2f(0.006, 0.25); glVertex2f(-0.006, 0.25)
+    glEnd()
+
+    # Move origin to the top of the trunk
+    glTranslatef(0, 0.25, 0)
+
+    # Sway: x is a phase offset so trees don't move in sync
+    sway = math.sin(t + x * 5.0) * 5.0
+    angles = [15, 45, 75]
+
+    for side in (1, -1):              # right, then mirrored left
+        for a in angles:
+            glPushMatrix()
+            glScalef(side, 1, 1)      # -1 mirrors the frond
+            glRotatef(a + sway, 0, 0, 1)
+            leaf(0.15)
+            glPopMatrix()
+
+    glPopMatrix()
+
+
+def draw_boat(x, y, direction, t):
+    """direction = +1 or -1 (direction the boat faces)."""
+    glPushMatrix()
+    glTranslatef(x, y + math.sin(t * 2.0) * 0.01, 0)   # bob (up/down)
+    glRotatef(math.sin(t * 1.5) * 4.0, 0, 0, 1)        # rock (tilt)
+    glScalef(direction, 1, 1)                          # flip direction
+
+    # Hull (polygon)
+    glColor3f(0.5, 0.28, 0.1)
+    glBegin(GL_POLYGON)
+    glVertex2f(-0.14, 0.02); glVertex2f(0.14, 0.02)
+    glVertex2f(0.09, -0.03); glVertex2f(-0.09, -0.03)
+    glEnd()
+
+    # Mast
+    glColor3f(0.3, 0.15, 0.05)
+    glBegin(GL_QUADS)
+    glVertex2f(-0.004, 0.02); glVertex2f(0.004, 0.02)
+    glVertex2f(0.004, 0.16);  glVertex2f(-0.004, 0.16)
+    glEnd()
+
+    # Sail = child of the boat (nested matrix)
+    glPushMatrix()
+    glTranslatef(0, 0.02, 0)                           # pivot at mast base
+    glRotatef(math.sin(t * 1.2) * 8.0, 0, 0, 1)        # swing around mast
+    glColor3f(0.95, 0.92, 0.8)
+    glBegin(GL_TRIANGLES)
+    glVertex2f(0.006, 0.01)
+    glVertex2f(0.006, 0.14)
+    glVertex2f(0.1, 0.01)
+    glEnd()
+    glPopMatrix()
+
+    glPopMatrix()
+
+
+# ---------------------------------------------------------------------------
+#  ADAPTER + BOAT CONTROLS  -  written by Claude, NOT Andrew's code.
+#  Andrew drew everything in tiny units (0.25 = a palm trunk, 0.28 = a boat).
+#  The project world is 1000 x 600 pixels, so the adapter just scales his
+#  functions up (glScalef) and places them. His functions above are untouched.
+# ---------------------------------------------------------------------------
+UNIT = 480.0            # 1 of Andrew's units = 480 world pixels
+BOAT_WATER_Y = 64.0     # boat sits on the Nile surface (Mark's NILE_Y = 66)
+
+
+def place_palm(x, y, h, phase):
+    """Draw Andrew's palm with its trunk h pixels tall, standing at world (x, y)."""
+    k = UNIT * h / 120.0                      # his trunk is 0.25 units -> 0.25 * UNIT = 120 px
+    glPushMatrix()
+    glScalef(k, k, 1)
+    draw_palm(x / k, y / k, S.t + phase)
+    glPopMatrix()
+
+
+def place_boat():
+    """Draw Andrew's boat at the boat's current position / direction."""
+    glPushMatrix()
+    glScalef(UNIT, UNIT, 1)
+    draw_boat(S.boat_x / UNIT, BOAT_WATER_Y / UNIT, S.boat_dir, S.t)
+    glPopMatrix()
+
+
+# ---------------------------------------------------------------------------
+#  BOAT CONTROLS (J / L keys + movement) - written by Claude, NOT Andrew's code.
+# ---------------------------------------------------------------------------
+
+def update_boat(dts):
+    """Boat moves with J / L keys, otherwise drifts slowly. dts = dt * speed."""
+    if S.key_bl:
+        vel, S.boat_dir = -140, -1.0
+    elif S.key_br:
+        vel, S.boat_dir = 140, 1.0
+    else:
+        vel = S.boat_dir * 15
+    S.boat_x += vel * dts
+    if S.boat_x < 70:
+        S.boat_x, S.boat_dir = 70, 1.0
+    if S.boat_x > 930:
+        S.boat_x, S.boat_dir = 930, -1.0
+
+
+def andrew_keys(k):
+    """Keys that belong to the boat part: J / L pressed."""
+    if k in "jJ":
+        S.key_bl = True
+    elif k in "lL":
+        S.key_br = True
+
+
+def andrew_keys_up(k):
+    """J / L released."""
+    if k in "jJ":
+        S.key_bl = False
+    elif k in "lL":
+        S.key_br = False
 
 
 ##############  END OF PART 4  -  ANDREW  ##############
@@ -598,14 +819,14 @@ def display():
     draw_pyramid(560, 222, 280, 210)                 # PART 2
     draw_pyramid(790, 222, 150, 110)                 # PART 2
     draw_ground()                                    # PART 2
-    draw_palm(60, 118, 120, 0)                       # PART 4  Andrew
-    draw_palm(930, 120, 140, 2)                      # PART 4
-    draw_palm(880, 105, 95, 4)                       # PART 4
+    place_palm(60, 118, 120, 0)                       # PART 4  Andrew
+    place_palm(930, 120, 140, 2)                      # PART 4
+    place_palm(880, 105, 95, 4)                       # PART 4
     for i in range(3):                               # PART 3  Peter Ibrahim: caravan wraps around
         x = math.fmod(S.t * 35 - i * 130 + 2800, 1400) - 250
-        draw_camel(x, 135 - i * 6, 1.0 - i * 0.04, S.t * 4 - i, i == 0)
+        draw_camel(x, 195 - i * 6, 1.0 - i * 0.04, S.t * 4 - i, i == 0)   # y = body centre (his camel's feet hang ~62 px below)
     draw_nile()                                      # PART 2
-    draw_boat()                                      # PART 4
+    place_boat()                                      # PART 4
     for b in S.birds:                                # PART 5  Peter Raafat
         draw_ambient_bird(b)
     draw_bird()                                      # PART 5  (player bird)
