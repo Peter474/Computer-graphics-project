@@ -37,6 +37,7 @@ PI = math.pi
 
 
 # ------------------------------- state --------------------------------------
+# >> Shared variables of the whole program (time, light, positions, keys); one object S.
 class State:
     t = 0.0
     tod = 0.10                # time of day (0..1), 0.25 = noon
@@ -75,14 +76,17 @@ S = State()
 ##############  START OF PART 6 (shared tools)  ##############
 
 
+# >> Keeps a number between a minimum and a maximum.
 def clampf(v, a, b):
     return a if v < a else (b if v > b else v)
 
 
+# >> Blends two numbers (t=0 gives a, t=1 gives b).
 def mixf(a, b, t):
     return a + (b - a) * t
 
 
+# >> Sets the colour, darkened and bluer at night.
 def C(r, g, b):
     """Color affected by time of day (darker + bluer at night)."""
     s = 0.30 + 0.70 * S.light
@@ -90,11 +94,13 @@ def C(r, g, b):
               g * s * (0.78 + 0.22 * S.light), b * s)
 
 
+# >> Sets a raw colour with transparency (no night darkening).
 def CA(r, g, b, a=1.0):
     """Raw colour with alpha (NOT darkened at night)."""
     glColor4f(r, g, b, a)
 
 
+# >> Draws a filled circle (triangle fan).
 def circle(cx, cy, r, seg=32):
     glBegin(GL_TRIANGLE_FAN)
     glVertex2f(cx, cy)
@@ -104,6 +110,7 @@ def circle(cx, cy, r, seg=32):
     glEnd()
 
 
+# >> Draws a filled rectangle from its bottom-left corner.
 def rect(x, y, w, h):
     glBegin(GL_QUADS)
     glVertex2f(x, y)
@@ -113,6 +120,7 @@ def rect(x, y, w, h):
     glEnd()
 
 
+# >> Writes on-screen text at a position.
 def text(x, y, s):
     glRasterPos2f(x, y)
     for ch in s:
@@ -143,36 +151,43 @@ ORBIT_RY = H * 0.62
 ORBIT_CX = W * 0.5
 
 
+# >> Blends two numbers (same idea as mixf).
 def lerp(a, b, t):
     """Linear interpolation: t=0 -> a, t=1 -> b."""
     return a + (b - a) * t
 
 
+# >> Blends two RGB colours.
 def mix(c1, c2, t):
     """Mix two RGB colors."""
     return (lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t), lerp(c1[2], c2[2], t))
 
 
+# >> Smooth 0-to-1 transition between two limits.
 def smoothstep(e0, e1, x):
     """0 below e0, 1 above e1, smooth S-curve in between."""
     t = max(0.0, min(1.0, (x - e0) / (e1 - e0)))
     return t * t * (3 - 2 * t)
 
 
+# >> Position on the big oval path used by the sun and moon.
 def _orbit(angle):
     x = ORBIT_CX - ORBIT_RX * math.cos(angle)
     y = HORIZON_Y + ORBIT_RY * math.sin(angle)
     return x, y
 
 
+# >> Sun (x, y) for a time of day.
 def sun_position(tod):
     return _orbit(tod * 2 * math.pi)
 
 
+# >> Moon (x, y); always opposite the sun.
 def moon_position(tod):
     return _orbit(tod * 2 * math.pi + math.pi)
 
 
+# >> How high the sun is: 1 top, 0 horizon, -1 underground.
 def sun_height(tod=None):
     """sin(angle): +1 = sun at the top, 0 = on the horizon, -1 = underground."""
     if tod is None:
@@ -180,18 +195,21 @@ def sun_height(tod=None):
     return math.sin(tod * 2 * math.pi)
 
 
+# >> Brightness 0 (night) to 1 (day) from the sun height.
 def day_light(tod):
     """Brightness from the sun's height: 0 = night, 1 = day.
     Starts rising a little before the sun touches the horizon (dawn)."""
     return smoothstep(-0.15, 0.35, sun_height(tod))
 
 
+# >> How orange the sky is at sunrise and sunset.
 def sunset_tint():
     """How 'orange' the sky is: 1 when the sun is on the horizon
     (sunrise or sunset), fading to 0 when it is high or deep below."""
     return max(0.0, 1.0 - abs(sun_height() - 0.02) / 0.35)
 
 
+# >> Sky gradient (horizon to top) that changes day to night.
 def draw_sky():
     glShadeModel(GL_SMOOTH)
     night_top, night_hor = (0.02, 0.03, 0.12), (0.06, 0.08, 0.22)
@@ -204,6 +222,7 @@ def draw_sky():
     hor = mix(hor, orange, tint * 0.9)
     top = mix(top, (0.45, 0.25, 0.45), tint * 0.4)
 
+    # DRAWS: the sky (one big quad). COLOUR: light blue at the horizon fading to deep blue at the top; dark navy at night, orange at sunset
     glBegin(GL_QUADS)                                 # vertex colours -> smooth gradient
     CA(*hor); glVertex2f(0, 0)
     CA(*hor); glVertex2f(W, 0)
@@ -219,6 +238,7 @@ STARS = [(_rng.uniform(0, W), _rng.uniform(H * 0.35, H), _rng.uniform(1.5, 3.5),
           _rng.uniform(0, 6.28)) for _ in range(120)]   # x, y, size, phase
 
 
+# >> Twinkling stars, visible only at night.
 def draw_stars():
     visibility = max(0.0, 1.0 - S.light * 1.8)
     if visibility <= 0.01:
@@ -227,11 +247,13 @@ def draw_stars():
         twinkle = 0.6 + 0.4 * math.sin(S.t * 2.0 + phase)
         glPointSize(size)
         glBegin(GL_POINTS)
+        # DRAWS: each star as a tiny point. COLOUR: pale yellow-white
         CA(1.0, 1.0, 0.9, visibility * twinkle)
         glVertex2f(x, y)
         glEnd()
 
 
+# >> Sun with glow and rotating rays.
 def draw_sun(x, y):
     if y < HORIZON_Y - 130:
         return                                         # underground, skip
@@ -239,6 +261,7 @@ def draw_sun(x, y):
     tint = sunset_tint()
     core = mix((1.0, 0.95, 0.5), (1.0, 0.45, 0.12), tint)
 
+    # DRAWS: 3 soft glow circles around the sun. COLOUR: yellow (orange at sunset)
     for r, a in [(110, 0.10), (85, 0.14), (65, 0.20)]:     # glow
         CA(core[0], core[1], core[2], a)
         circle(x, y, r)
@@ -251,6 +274,7 @@ def draw_sun(x, y):
     for i in range(n_rays):
         glPushMatrix()
         glRotatef(i * 360.0 / n_rays, 0, 0, 1)         # each ray rotated around the sun
+        # DRAWS: one ray (a thin triangle); the loop repeats it 12 times around the sun
         glBegin(GL_TRIANGLES)
         glVertex2f(-6, 42)
         glVertex2f(6, 42)
@@ -259,24 +283,31 @@ def draw_sun(x, y):
         glPopMatrix()
     glPopMatrix()
 
+    # DRAWS: the sun disc. COLOUR: bright yellow (orange at sunset)
     CA(core[0], core[1], core[2], 1.0)                 # core disc
     circle(x, y, 38)
 
 
+# >> Moon with glow and craters.
 def draw_moon(x, y):
     if y < HORIZON_Y - 100:
         return
 
+    # DRAWS: soft glow around the moon. COLOUR: pale blue
     CA(0.85, 0.9, 1.0, 0.12); circle(x, y, 75)         # outer glow
     CA(0.85, 0.9, 1.0, 0.18); circle(x, y, 55)         # inner glow
+    # DRAWS: the moon disc. COLOUR: pale cream
     CA(0.93, 0.94, 0.88, 1.0); circle(x, y, 34)        # moon body
 
+    # DRAWS: the craters. COLOUR: grey, a bit darker than the moon
     CA(0.70, 0.72, 0.70, 0.7)                          # craters
     for dx, dy, r in [(-10, 8, 7), (11, -6, 5), (-3, -14, 4), (12, 12, 3)]:
         circle(x + dx, y + dy, r)
 
 
+# >> One cloud made of overlapping circles.
 def draw_cloud(x, y, scale=1.0):
+    # COLOUR: white in the day, grey-blue at night, pinkish at sunset
     base = mix((0.25, 0.28, 0.38), (1.0, 1.0, 1.0), S.light)
     base = mix(base, (1.0, 0.75, 0.6), sunset_tint() * 0.6)
 
@@ -284,11 +315,13 @@ def draw_cloud(x, y, scale=1.0):
     glTranslatef(x, y, 0)
     glScalef(scale, scale, 1)
     CA(base[0], base[1], base[2], 0.85)
+    # DRAWS: the cloud = 6 overlapping circles
     for dx, dy, r in [(0, 0, 30), (32, 8, 36), (68, 0, 30), (34, -8, 32), (-22, -6, 22), (92, -6, 22)]:
         circle(dx, dy, r)
     glPopMatrix()
 
 
+# >> Moves clouds right and wraps them around.
 def update_clouds(dts):
     """Clouds drift to the right and wrap around. dts = dt * speed."""
     for c in S.clouds:
@@ -297,6 +330,7 @@ def update_clouds(dts):
             c[0] = -150
 
 
+# >> Key C adds a new cloud.
 def bernardo_keys(k):
     """Keys that belong to the sky part: C = add a cloud."""
     if k in "cC" and len(S.clouds) < 14:
@@ -319,6 +353,7 @@ SAND_TOP = 236.0
 NILE_Y = 66.0
 
 
+# >> Pyramid: two shaded faces, stone lines, golden tip.
 def draw_pyramid(cx, base, w, h):
     """Two faces (one lit, one shaded), stone courses and a golden capstone.
     The lit face follows the sun: left in the morning, right in the evening."""
@@ -329,6 +364,7 @@ def draw_pyramid(cx, base, w, h):
     lf = mixf(0.68, 1.00, k)                   # brightness of left face
     rf = mixf(1.00, 0.68, k)                   # brightness of right face
 
+    # DRAWS: the two faces of the pyramid. COLOUR: sandy gold; the face away from the sun is darker
     glBegin(GL_TRIANGLES)
     C(0.93 * lf, 0.76 * lf, 0.46 * lf)
     glVertex2f(left, base); glVertex2f(edge, base); glVertex2f(cx, top)
@@ -338,6 +374,7 @@ def draw_pyramid(cx, base, w, h):
 
     glLineWidth(1)                             # stone courses
     C(0.55, 0.42, 0.24)
+    # DRAWS: the horizontal stone rows and the front edge. COLOUR: dark brown
     glBegin(GL_LINES)
     y = base + 14
     while y < top - 10:
@@ -351,6 +388,7 @@ def draw_pyramid(cx, base, w, h):
 
     t = 0.88                                   # capstone = top 12% of the pyramid
     y = base + h * t
+    # DRAWS: the golden cap on top. COLOUR: bright gold
     glBegin(GL_TRIANGLES)
     C(1.00 * lf, 0.86 * lf, 0.35 * lf)
     glVertex2f(mixf(left, cx, t), y); glVertex2f(mixf(edge, cx, t), y); glVertex2f(cx, top)
@@ -359,8 +397,10 @@ def draw_pyramid(cx, base, w, h):
     glEnd()
 
 
+# >> One wavy band of sand.
 def draw_dune(base_y, amp, freq, phase, crest, foot):
     """One wavy band of sand: crest colour on top, foot colour at the bottom."""
+    # DRAWS: one band of sand with a wavy top. COLOUR: light sand at the top, darker at the bottom
     glBegin(GL_QUAD_STRIP)
     for i in range(101):
         x = W * i / 100.0
@@ -370,6 +410,7 @@ def draw_dune(base_y, amp, freq, phase, crest, foot):
     glEnd()
 
 
+# >> Desert: three dune layers, far to near.
 def draw_ground():
     # far -> near, so the nearer dunes cover the farther ones
     draw_dune(SAND_TOP, 9, 0.012, 0.8, (0.95, 0.80, 0.50), (0.86, 0.68, 0.40))
@@ -377,13 +418,16 @@ def draw_ground():
     draw_dune(140, 10, 0.015, 1.9, (0.90, 0.72, 0.41), (0.78, 0.58, 0.31))
 
 
+# >> Height of a moving wave at position x.
 def water_y(x, base, amp, freq, speed):
     """Height of a travelling sine wave at position x."""
     return base + amp * math.sin(x * freq - S.t * speed)
 
 
+# >> River bank, water gradient and moving wave lines.
 def draw_nile():
     # green river bank
+    # DRAWS: the river bank. COLOUR: green
     glBegin(GL_QUAD_STRIP)
     for i in range(101):
         x = W * i / 100.0
@@ -393,6 +437,7 @@ def draw_nile():
     glEnd()
 
     # water body: light at the surface, deep blue at the bottom
+    # DRAWS: the water. COLOUR: light blue at the surface, deep blue at the bottom
     glBegin(GL_QUAD_STRIP)
     for i in range(201):
         x = W * i / 200.0
@@ -402,6 +447,7 @@ def draw_nile():
 
     # moving wave lines
     glLineWidth(2)
+    # DRAWS: 3 rows of moving wave lines. COLOUR: pale blue
     for row, (base, speed) in enumerate(((52, 1.6), (34, 2.2), (15, 2.9))):
         C(0.55, 0.80, 0.95)
         for start in range(-1, 9):
@@ -426,6 +472,7 @@ def draw_nile():
 ##############  START OF PART 3  -  PETER IBRAHIM  ##############
 
 
+# >> Draws a filled ellipse.
 def ellipse(x, y, rx, ry):
     glBegin(GL_POLYGON)
     for i in range(30):
@@ -434,50 +481,65 @@ def ellipse(x, y, rx, ry):
     glEnd()
 
 
+# >> Camel leg: upper leg swings, lower leg bends (nested matrices).
 def draw_leg(x, phase, walk):
     swing = 22 * math.sin(walk + phase)
     bend = -25 * max(0.0, math.cos(walk + phase))
     glPushMatrix()
     glTranslatef(x, -8, 0)
     glRotatef(swing, 0, 0, 1)
+    # DRAWS: the upper leg (swings from the hip)
     rect(-4, -26, 8, 28)
     glPushMatrix()
     glTranslatef(0, -26, 0)
     glRotatef(bend, 0, 0, 1)
+    # DRAWS: the lower leg (bends at the knee)
     rect(-3, -24, 6, 25)
     glColor3f(0.25, 0.15, 0.08)
+    # DRAWS: the hoof. COLOUR: dark brown
     rect(-4, -28, 10, 5)
     glPopMatrix()
     glPopMatrix()
 
 
+# >> Walking camel: body, legs, hump, saddle, neck and head.
 def draw_camel(x, y, s, walk, lead=False):
     glPushMatrix()
     glTranslatef(x, y + 2 * s * math.sin(2 * walk), 0)
     glScalef(s, s, 1)
+    # DRAWS: the two far legs, darker brown (behind the body)
     for lx, ph in ((-22, math.pi), (28, 3 * math.pi / 2)):
         glColor3f(0.55, 0.36, 0.18); draw_leg(lx, ph, walk)
     glColor3f(0.76, 0.54, 0.28)
+    # DRAWS: the body. COLOUR: sandy brown
     ellipse(0, 0, 40, 18)
+    # DRAWS: the hump
     ellipse(-4, 15, 18, 16)
     glColor3f(0.70, 0.15, 0.12)
+    # DRAWS: the saddle blanket. COLOUR: red
     rect(-18, 6, 28, 12)
     glColor3f(0.45, 0.28, 0.14)
+    # DRAWS: the tail. COLOUR: dark brown
     glBegin(GL_LINES); glVertex2f(-38, 2); glVertex2f(-50, -16); glEnd()
+    # DRAWS: the two near legs, lighter brown (in front of the body)
     for lx, ph in ((-28, 0.0), (22, math.pi / 2)):
         glColor3f(0.72, 0.50, 0.25); draw_leg(lx, ph, walk)
     glPushMatrix()
     glTranslatef(32, 4, 0)
     glRotatef(4 * math.sin(walk), 0, 0, 1)
     glColor3f(0.76, 0.54, 0.28)
+    # DRAWS: the neck
     glBegin(GL_QUADS)
     glVertex2f(-6, -8); glVertex2f(8, -6); glVertex2f(28, 34); glVertex2f(17, 38)
     glEnd()
     glPushMatrix()
     glTranslatef(23, 37, 0)
+    # DRAWS: the head
     ellipse(7, 0, 14, 8)
+    # DRAWS: the ear
     rect(-2, 5, 4, 9)
     glColor3f(0.05, 0.05, 0.05)
+    # DRAWS: the eye. COLOUR: black
     ellipse(8, 2, 2, 2)
     glPopMatrix()
     glPopMatrix()
@@ -502,9 +564,11 @@ def draw_camel(x, y, s, walk, lead=False):
 # (his two import lines are not repeated here - they are already at the top of this file)
 
 
+# >> One palm leaf.
 def leaf(length):
     """One palm frond, points along +x."""
     glColor3f(0.1, 0.5, 0.15)
+    # DRAWS: one palm leaf. COLOUR: green
     glBegin(GL_POLYGON)
     glVertex2f(0, 0)
     glVertex2f(length * 0.5, 0.025)
@@ -513,12 +577,14 @@ def leaf(length):
     glEnd()
 
 
+# >> Palm tree: trunk plus 6 swaying leaves.
 def draw_palm(x, y, t):
     glPushMatrix()
     glTranslatef(x, y, 0)
 
     # Trunk
     glColor3f(0.45, 0.3, 0.12)
+    # DRAWS: the trunk. COLOUR: brown
     glBegin(GL_QUADS)
     glVertex2f(-0.01, 0);   glVertex2f(0.01, 0)
     glVertex2f(0.006, 0.25); glVertex2f(-0.006, 0.25)
@@ -536,12 +602,14 @@ def draw_palm(x, y, t):
             glPushMatrix()
             glScalef(side, 1, 1)      # -1 mirrors the frond
             glRotatef(a + sway, 0, 0, 1)
+            # DRAWS: one leaf; the loops draw 3 on each side (6 in total)
             leaf(0.15)
             glPopMatrix()
 
     glPopMatrix()
 
 
+# >> Boat: bobbing hull, mast and a swinging sail.
 def draw_boat(x, y, direction, t):
     """direction = +1 or -1 (direction the boat faces)."""
     glPushMatrix()
@@ -551,6 +619,7 @@ def draw_boat(x, y, direction, t):
 
     # Hull (polygon)
     glColor3f(0.5, 0.28, 0.1)
+    # DRAWS: the hull. COLOUR: brown
     glBegin(GL_POLYGON)
     glVertex2f(-0.14, 0.02); glVertex2f(0.14, 0.02)
     glVertex2f(0.09, -0.03); glVertex2f(-0.09, -0.03)
@@ -558,6 +627,7 @@ def draw_boat(x, y, direction, t):
 
     # Mast
     glColor3f(0.3, 0.15, 0.05)
+    # DRAWS: the mast. COLOUR: dark brown
     glBegin(GL_QUADS)
     glVertex2f(-0.004, 0.02); glVertex2f(0.004, 0.02)
     glVertex2f(0.004, 0.16);  glVertex2f(-0.004, 0.16)
@@ -568,6 +638,7 @@ def draw_boat(x, y, direction, t):
     glTranslatef(0, 0.02, 0)                           # pivot at mast base
     glRotatef(math.sin(t * 1.2) * 8.0, 0, 0, 1)        # swing around mast
     glColor3f(0.95, 0.92, 0.8)
+    # DRAWS: the sail (swings around the mast). COLOUR: cream white
     glBegin(GL_TRIANGLES)
     glVertex2f(0.006, 0.01)
     glVertex2f(0.006, 0.14)
@@ -588,6 +659,7 @@ UNIT = 480.0            # 1 of Andrew's units = 480 world pixels
 BOAT_WATER_Y = 64.0     # boat sits on the Nile surface (Mark's NILE_Y = 66)
 
 
+# >> Scales Andrew's palm to the world and puts it at (x, y).
 def place_palm(x, y, h, phase):
     """Draw Andrew's palm with its trunk h pixels tall, standing at world (x, y)."""
     k = UNIT * h / 120.0                      # his trunk is 0.25 units -> 0.25 * UNIT = 120 px
@@ -597,6 +669,7 @@ def place_palm(x, y, h, phase):
     glPopMatrix()
 
 
+# >> Scales Andrew's boat to the world and puts it on the river.
 def place_boat():
     """Draw Andrew's boat at the boat's current position / direction."""
     glPushMatrix()
@@ -609,6 +682,7 @@ def place_boat():
 #  BOAT CONTROLS (J / L keys + movement) - written by Claude, NOT Andrew's code.
 # ---------------------------------------------------------------------------
 
+# >> Moves the boat with J / L, or drifts slowly; bounces at the edges.
 def update_boat(dts):
     """Boat moves with J / L keys, otherwise drifts slowly. dts = dt * speed."""
     if S.key_bl:
@@ -624,6 +698,7 @@ def update_boat(dts):
         S.boat_x, S.boat_dir = 930, -1.0
 
 
+# >> J / L pressed: start steering the boat.
 def andrew_keys(k):
     """Keys that belong to the boat part: J / L pressed."""
     if k in "jJ":
@@ -632,6 +707,7 @@ def andrew_keys(k):
         S.key_br = True
 
 
+# >> J / L released: stop steering.
 def andrew_keys_up(k):
     """J / L released."""
     if k in "jJ":
@@ -652,6 +728,7 @@ def andrew_keys_up(k):
 ##############  START OF PART 5  -  PETER RAAFAT  ##############
 
 
+# >> Small background bird with flapping wings.
 def draw_ambient_bird(b):
     flap = math.sin(b[3]) * 30
     glPushMatrix()
@@ -662,14 +739,17 @@ def draw_ambient_bird(b):
         glPushMatrix()
         glScalef(s, 1, 1)
         glRotatef(flap, 0, 0, 1)
+        # DRAWS: the inner part of the wing. COLOUR: dark grey
         glBegin(GL_LINES); glVertex2f(0, 0); glVertex2f(12, 0); glEnd()
         glTranslatef(12, 0, 0)
         glRotatef(-flap * 0.8, 0, 0, 1)
+        # DRAWS: the outer part of the wing
         glBegin(GL_LINES); glVertex2f(0, 0); glVertex2f(9, -3); glEnd()
         glPopMatrix()
     glPopMatrix()
 
 
+# >> The player's bird: body, head, beak, tail and flapping wing.
 def draw_bird():
     """PART 5 - Peter Raafat: player-controlled bird (arrows / left-click).
     His original drawing code, drawn in the shared 1000x600 world with
@@ -679,6 +759,7 @@ def draw_bird():
     glScalef(26 * S.pb_face, 26, 1)          # 26 px per bird unit; flip when facing left
     # Body
     glColor3f(0.55, 0.3, 0.15)
+    # DRAWS: the body. COLOUR: brown
     glBegin(GL_TRIANGLE_FAN)
     glVertex2f(0, 0)
     for i in range(31):
@@ -689,6 +770,7 @@ def draw_bird():
     glPushMatrix()
     glTranslatef(.65, .2, 0)
     glColor3f(.7, .4, .2)
+    # DRAWS: the head. COLOUR: lighter brown
     glBegin(GL_TRIANGLE_FAN)
     glVertex2f(0, 0)
     for i in range(21):
@@ -698,6 +780,7 @@ def draw_bird():
     glPopMatrix()
     # Tail and beak
     glColor3f(.4, .2, .1)
+    # DRAWS: the tail (dark brown) and the beak (orange)
     glBegin(GL_TRIANGLES)
     glVertex2f(-.6, .1); glVertex2f(-1.2, .4); glVertex2f(-1.1, -.2)
     glColor3f(1, .65, 0)
@@ -708,6 +791,7 @@ def draw_bird():
     glTranslatef(-.1, .2, 0)
     glRotatef(S.pb_wing, 0, 0, 1)
     glColor3f(.75, .45, .2)
+    # DRAWS: the wing (light brown); it rotates to flap
     glBegin(GL_TRIANGLES)
     glVertex2f(0, 0); glVertex2f(-1.2, .5); glVertex2f(-.6, 1.2)
     glEnd()
@@ -715,6 +799,7 @@ def draw_bird():
     glPopMatrix()
 
 
+# >> Moves the bird with arrows or toward the clicked point; flaps the wing.
 def update_player_bird(dt):
     spd = 260 * dt
     dx = dy = 0.0
@@ -742,6 +827,7 @@ def update_player_bird(dt):
         S.pb_dir *= -1
 
 
+# >> Moves the background birds and wraps them around.
 def update_ambient_birds(dts):
     """Flock birds in the background (team-leader extra). dts = dt * speed."""
     for i, b in enumerate(S.birds):
@@ -752,6 +838,7 @@ def update_ambient_birds(dts):
             b[0] = -30
 
 
+# >> Arrow key pressed: remember it.
 def special(k, x, y):
     if k == GLUT_KEY_LEFT:
         S.key_l = True
@@ -763,6 +850,7 @@ def special(k, x, y):
         S.key_d = True
 
 
+# >> Arrow key released: forget it.
 def special_up(k, x, y):
     if k == GLUT_KEY_LEFT:
         S.key_l = False
@@ -774,6 +862,7 @@ def special_up(k, x, y):
         S.key_d = False
 
 
+# >> Left click: bird flies there. Right click: add a background bird.
 def mouse(btn, state, x, y):
     if state != GLUT_DOWN:
         return
@@ -797,14 +886,17 @@ def mouse(btn, state, x, y):
 ##############  START OF PART 6 (engine)  ##############
 
 
+# >> Writes the help text and speed on screen.
 def draw_hud():
     glColor4f(1, 1, 1, 0.9)
+    # DRAWS: the help text. COLOUR: white
     text(10, H - 18, "Egyptian Scene  |  SPACE pause  D day  N night  A auto-cycle  +/- speed  J/L: boat")
     text(10, H - 34, "Arrows: fly bird   Left click: bird goes there   Right click: flock bird   C: cloud   R: reset")
     extra = ("[PAUSED] " if S.paused else "") + ("" if S.auto else "[manual time]")
     text(10, H - 50, "Speed x%.2f %s" % (S.speed, extra))
 
 
+# >> Draws the whole scene, far to near, then swaps buffers.
 def display():
     glClear(GL_COLOR_BUFFER_BIT)
     glLoadIdentity()
@@ -834,6 +926,7 @@ def display():
     glutSwapBuffers()                                # double buffering: show the finished frame
 
 
+# >> Advances time, day/night and all moving objects each frame.
 def update(dt):
     if not S.paused:
         S.t += dt * S.speed
@@ -847,6 +940,7 @@ def update(dt):
     S.light = day_light(S.tod)                       # PART 1 maths -> brightness used by C()
 
 
+# >> Game loop: measures dt, updates, redraws, repeats every 16 ms.
 def timer(_):
     now = glutGet(GLUT_ELAPSED_TIME)
     dt = min((now - S.last_ms) / 1000.0, 0.1)
@@ -856,6 +950,7 @@ def timer(_):
     glutTimerFunc(16, timer, 0)
 
 
+# >> Handles window resize and sets the 2D orthographic view.
 def reshape(w, h):
     S.win_w, S.win_h = w, max(h, 1)
     S.vp_s = min(w / W, S.win_h / H)
@@ -868,6 +963,7 @@ def reshape(w, h):
     glMatrixMode(GL_MODELVIEW)
 
 
+# >> Puts everything back to its starting state.
 def reset_scene():
     S.t, S.tod, S.speed = 0.0, 0.10, 1.0             # PART 6  Peter Emad: time
     S.paused, S.auto = False, True
@@ -879,6 +975,7 @@ def reset_scene():
     S.birds = [[100.0 + i * 70, 400.0 + (i % 2) * 25 + i * 8, 45.0, float(i)] for i in range(4)]
 
 
+# >> Normal keys: pause, day, night, speed, reset, quit (+ cloud and boat keys).
 def keyboard(key, x, y):
     k = key.decode("latin-1") if isinstance(key, bytes) else key
     # ---- PART 6  Peter Emad: time / engine keys ----
@@ -903,11 +1000,13 @@ def keyboard(key, x, y):
     andrew_keys(k)                                   # PART 4: J / L = boat
 
 
+# >> Normal key released (stops the boat).
 def keyboard_up(key, x, y):
     k = key.decode("latin-1") if isinstance(key, bytes) else key
     andrew_keys_up(k)                                # PART 4: J / L released
 
 
+# >> Creates the window, registers the callbacks, starts the loop.
 def main():
     glutInit(sys.argv)
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB)
